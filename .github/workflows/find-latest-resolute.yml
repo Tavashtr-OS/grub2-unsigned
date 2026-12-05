@@ -1,0 +1,97 @@
+name: Find and Sync Ubuntu Resolute
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
+      timezone: 'Asia/Kolkata'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: find-latest-resolute
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sync-ubuntu-source:
+    runs-on: ubuntu-latest
+
+    env:
+      PACKAGE: grub2-unsigned
+
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: write
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: tavashtr
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Install Ubuntu source tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev ubuntu-keyring rsync
+
+      - name: Download a newer Ubuntu Resolute source
+        id: source
+        run: |
+          current=$(git show origin/ubuntu-resolute:debian/changelog | dpkg-parsechangelog -l- -S Version)
+          mkdir -p "$RUNNER_TEMP/ubuntu-source"
+          cd "$RUNNER_TEMP/ubuntu-source"
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch-ubuntu-source.sh" "$PACKAGE" --newer-than "$current"
+          shopt -s nullglob
+          files=("${PACKAGE}"_*.dsc)
+          if (( ${#files[@]} == 1 )); then
+            echo "dsc=${files[0]}" >> "$GITHUB_OUTPUT"
+          elif (( ${#files[@]} > 1 )); then
+            exit 1
+          fi
+
+      - name: Import and push newer Ubuntu source
+        id: update_ubuntu
+        if: steps.source.outputs.dsc != ''
+        env:
+          DSC_FILE: ${{ steps.source.outputs.dsc }}
+        run: |
+          git switch --track origin/ubuntu-resolute
+          dsc_file="$DSC_FILE"
+          source_dir="$RUNNER_TEMP/ubuntu-source/$PACKAGE"
+
+          dpkg-source --skip-patches -x "$RUNNER_TEMP/ubuntu-source/$dsc_file" "$source_dir"
+          test "$(dpkg-parsechangelog -l "$source_dir/debian/changelog" -S Source)" = "$PACKAGE"
+          version=$(dpkg-parsechangelog -l "$source_dir/debian/changelog" -S Version)
+          test "$dsc_file" = "${PACKAGE}_${version#*:}.dsc"
+
+          # Mirror the new snapshot, including deletions, while preserving Git metadata & Github workflows
+          rsync -a --delete \
+            --exclude='.git' \
+            --exclude='/.github/*.yml' \
+            --exclude='/.github/*.yaml' \
+            --exclude='/.github/**/*.yml' \
+            --exclude='/.github/**/*.yaml' \
+            "$source_dir/" ./
+          git add -f -A
+          git config user.name "Tavashtr Sync Bot"
+          git config user.email "githubci@tavashtr.com"
+          git commit -m "Import Ubuntu source package $dsc_file"
+          git push origin HEAD:refs/heads/ubuntu-resolute
+
+      - name: Dispatch Ubuntu Resolute integration
+        if: steps.update_ubuntu.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh workflow run integrate-ubuntu-resolute.yml --ref tavashtr

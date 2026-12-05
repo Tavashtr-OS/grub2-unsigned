@@ -1,0 +1,143 @@
+name: Integrate Ubuntu Resolute with tavashtr branch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integrate-ubuntu-resolute
+  cancel-in-progress: false
+
+jobs:
+  integrate:
+    if: github.ref == 'refs/heads/tavashtr' || github.ref == 'refs/heads/ubuntu-resolute'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Check out Tavashtr integration code
+        uses: actions/checkout@v7
+        with:
+          ref: tavashtr
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Install Ubuntu tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends dpkg-dev ubuntu-keyring
+
+      - name: Prepare integration branch
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin tavashtr ubuntu-resolute
+
+          if git merge-base --is-ancestor origin/ubuntu-resolute origin/tavashtr; then
+            echo "Tavashtr already contains the Ubuntu Resolute snapshot."
+            exit 0
+          fi
+
+          mkdir -p "$RUNNER_TEMP/changelogs"
+          git show origin/tavashtr:debian/changelog \
+            > "$RUNNER_TEMP/changelogs/tavashtr"
+          git show origin/ubuntu-resolute:debian/changelog \
+            > "$RUNNER_TEMP/changelogs/ubuntu-resolute"
+
+          ubuntu_version="$(
+            dpkg-parsechangelog \
+              --file "$RUNNER_TEMP/changelogs/ubuntu-resolute" \
+              --show-field Version
+          )"
+          branch="integration/ubuntu-resolute-${ubuntu_version//[:~]/_}"
+
+          existing_pr="$(
+            gh pr list \
+              --state open \
+              --base tavashtr \
+              --head "$branch" \
+              --json url \
+              --jq '.[0].url // empty'
+          )"
+          if [[ -n "$existing_pr" ]]; then
+            echo "An integration PR already exists: $existing_pr"
+            exit 0
+          fi
+
+          git switch --create "$branch" origin/tavashtr
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Look up Ubuntu binary versions
+        if: steps.prepare.outputs.branch != ''
+        shell: bash
+        env:
+          TARGET_ARCH: amd64
+        run: |
+          set -euo pipefail
+          changelog="$RUNNER_TEMP/changelogs/ubuntu-resolute"
+          source_package=$(dpkg-parsechangelog --file "$changelog" --show-field Source)
+          source_version=$(dpkg-parsechangelog --file "$changelog" --show-field Version)
+
+          bash .github/scripts/lookup-ubuntu-binaries.sh \
+            "$source_package" "$source_version" "$TARGET_ARCH" \
+            > "$RUNNER_TEMP/ubuntu-binaries.tsv"
+          cat "$RUNNER_TEMP/ubuntu-binaries.tsv"
+
+      - name: Merge Ubuntu source and resolve changelog
+        if: steps.prepare.outputs.branch != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "Tavashtr Integration Bot"
+          git config user.email "githubci@tavashtr.com"
+
+          if ! git merge --no-ff --no-commit origin/ubuntu-resolute; then
+            mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
+            if ! git rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
+              exit 1
+            fi
+            if [[ "${conflicts[*]}" != "debian/changelog" ]]; then
+              printf '::error::Manual resolution required for conflicts: %s\n' \
+                "${conflicts[*]}"
+              exit 1
+            fi
+          fi
+
+          ./.github/scripts/resolve-merge-tavashtr-changelog.sh \
+            "$RUNNER_TEMP/changelogs/tavashtr" \
+            "$RUNNER_TEMP/changelogs/ubuntu-resolute" \
+            debian/changelog \
+            "$RUNNER_TEMP/ubuntu-binaries.tsv"
+
+          git add debian/changelog
+          git commit --no-edit
+
+      - name: Push integration branch and open PR
+        if: steps.prepare.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          INTEGRATION_BRANCH: ${{ steps.prepare.outputs.branch }}
+        run: |
+          set -euo pipefail
+          git push origin "$INTEGRATION_BRANCH"
+          gh pr create \
+            --base tavashtr \
+            --head "$INTEGRATION_BRANCH" \
+            --title "Integrate Ubuntu Resolute into Tavashtr" \
+            --body "Integrates ubuntu-resolute into tavashtr. The Ubuntu package build must pass before merging."
