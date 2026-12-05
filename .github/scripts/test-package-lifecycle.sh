@@ -35,6 +35,7 @@ for package in "${packages[@]}"; do
 done
 
 export DEBIAN_FRONTEND=noninteractive
+rm -f /etc/dpkg/dpkg.cfg.d/excludes
 apt-get update
 
 archive_packages=()
