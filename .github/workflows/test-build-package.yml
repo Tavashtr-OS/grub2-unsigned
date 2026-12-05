@@ -10,6 +10,12 @@ on:
       - reopened
       - closed
   workflow_dispatch:
+    inputs:
+      build_snapshot:
+        description: 'Leave empty to use Ubuntu’s current build tools and libraries. To use the versions from an earlier date, enter a snapshot ID such as 20260212T171622Z.'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -24,6 +30,7 @@ jobs:
     env:
       PACKAGE: grub2-unsigned
       LIFECYCLE_PACKAGES: grub-efi-amd64-unsigned grub-efi-amd64-bin
+      UBUNTU_BUILD_SNAPSHOT: ${{ inputs.build_snapshot }}
 
     steps:
       - name: Install build tools
@@ -83,6 +90,7 @@ jobs:
           fi
 
           mmdebstrap --mode=unshare --variant=buildd --arch=amd64 \
+            --aptopt="APT::Snapshot \"${UBUNTU_BUILD_SNAPSHOT}\"" \
             --include=ca-certificates --skip=output/dev \
             resolute "$RUNNER_TEMP/resolute-amd64.tar.xz" \
             'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu resolute main universe' \
