@@ -49,7 +49,11 @@ jobs:
       - name: Download a newer Ubuntu Resolute source
         id: source
         run: |
-          current=$(git show origin/ubuntu-resolute:debian/changelog | dpkg-parsechangelog -l- -S Version)
+          current=$(
+            git show origin/ubuntu-resolute:debian/changelog | {
+              dpkg-parsechangelog -l- -S Version && cat >/dev/null
+            }
+          )
           mkdir -p "$RUNNER_TEMP/ubuntu-source"
           cd "$RUNNER_TEMP/ubuntu-source"
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch-ubuntu-source.sh" "$PACKAGE" --newer-than "$current"
