@@ -131,7 +131,7 @@ mkdir -p "$output_dir"
 output_tmp=$(mktemp "$output_dir/.$(basename "$output_path").XXXXXX")
 
 {
-  printf '%s (%s) tavashtr; urgency=%s\n\n' \
+  printf '%s (%s) aadi; urgency=%s\n\n' \
     "$package" "$new_version" "$urgency"
 
   if [ -s "$tmpdir/tavashtr.body" ]; then

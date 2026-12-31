@@ -65,7 +65,7 @@ edited="$tmpdir/tavashtr-changelog"
 perl - "$new_version" "$changelog" > "$edited" <<'PERL'
 my $version = shift;
 my $header = <>;
-$header =~ s/\([^()]*\)([ \t]+)UNRELEASED(?=;)/($version)${1}tavashtr/
+$header =~ s/\([^()]*\)([ \t]+)UNRELEASED(?=;)/($version)${1}aadi/
     or die "Cannot update the UNRELEASED changelog header\n";
 print $header;
 
@@ -81,7 +81,7 @@ print while <>;
 PERL
 
 [[ $(dpkg-parsechangelog --file "$edited" --show-field Version) == "$new_version" &&
-   $(dpkg-parsechangelog --file "$edited" --show-field Distribution) == tavashtr ]] ||
+   $(dpkg-parsechangelog --file "$edited" --show-field Distribution) == aadi ]] ||
   fail 'the edited changelog did not parse as the expected release'
 chmod --reference="$changelog" "$edited"
 mv -- "$edited" "$changelog"
